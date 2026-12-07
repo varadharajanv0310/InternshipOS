@@ -1,6 +1,6 @@
 export type SearchFilters = Record<string,string>;
 export type SavedSearchView = {id:string;name:string;filters:SearchFilters};
-export const extraFilterKeys=['work_mode','eligibility','source','risk','fresh_days','application_stage','pay','min_worth'] as const;
+export const extraFilterKeys=['work_mode','eligibility','source','risk','fresh_days','application_stage','pay','min_worth','availability'] as const;
 export const savedViewsKey='ios:opportunity-views:v1';
 const allowedKeys=['q','role','location','kind','saved','min_fit','sort',...extraFilterKeys];
 export function normalizeSearchFilters(value:unknown):SearchFilters {

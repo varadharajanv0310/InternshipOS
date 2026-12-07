@@ -186,7 +186,7 @@ def save_profile(db, payload):
 
 
 def list_opportunities(db, **filters):
-    from .shortlist import exclusions, visibility_sql
+    from .shortlist import closed_or_expired_sql, exclusions, visibility_sql
     settings=get_settings(db)
     page = max(1, int(filters.get("page") or 1))
     page_size = min(200, max(1, int(filters.get("page_size") or 40)))
@@ -194,6 +194,10 @@ def list_opportunities(db, **filters):
     rules = exclusions(db)
     visible = visibility_sql(m.Opportunity, rules)
     stmt = stmt.where((m.Opportunity.id.in_(rules["opportunity_ids"]) | m.Opportunity.company_id.in_(rules["company_ids"])) & m.Opportunity.data["duplicate_of"].as_string().is_(None) if filters.get("excluded") else visible)
+    availability = filters.get("availability", "current")
+    if availability != "all":
+        archived = closed_or_expired_sql(m.Opportunity, utcnow())
+        stmt = stmt.where(archived if availability == "expired" else ~archived)
     if settings.get("personal_location_policy"):
         from .search_policy import target_sql,PHD_ONLY,sql_pattern
         stmt=stmt.where(target_sql(m.Opportunity),~func.lower(m.Opportunity.title).regexp_match(sql_pattern(PHD_ONLY)),m.Opportunity.eligibility!="probably ineligible")

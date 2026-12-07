@@ -3,7 +3,7 @@ import json
 import io
 import httpx
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import pytest
 from fastapi import FastAPI,HTTPException
@@ -124,6 +124,44 @@ def application(db):
     source=m.CompanySource(company_id=company.id,provider='greenhouse',url='https://boards.greenhouse.io/fixture',verified=True);db.add(source);db.commit()
     service.ingest_batch(db,source.id,[{'external_id':'job-1234','title':'Software Engineering Intern','description':'Develop Python software with SQL. Paid internship with engineering mentorship.','location':'Bengaluru, India','apply_url':'https://boards.greenhouse.io/fixture/jobs/job-1234','canonical_url':'https://boards.greenhouse.io/fixture/jobs/job-1234'}],complete=True)
     op=db.scalar(select(m.Opportunity));return service.create_application(db,{'opportunity_id':op.id})
+
+
+def test_opportunities_hide_expired_and_closed_before_pagination(client, db, monkeypatch):
+    now = datetime(2026, 12, 6, 20, tzinfo=timezone.utc)  # Dec 7 in India
+    monkeypatch.setattr(service, 'utcnow', lambda: now)
+    monkeypatch.setattr('internshipos.shortlist.utcnow', lambda: now)
+    company = m.Company(name='Deadline Test Studio')
+    db.add(company)
+    db.flush()
+
+    def role(title, **fields):
+        return m.Opportunity(company_id=company.id, title=title, role_family='SWE',
+                             opportunity_type='internship', **fields)
+
+    expired = role('Past deadline', deadline=now - timedelta(minutes=1), saved=True)
+    closed = role('Confirmed closed', status='confirmed_closed')
+    today = role('Deadline today', deadline=datetime(2026, 12, 7, tzinfo=timezone.utc),
+                 data={'deadline_precision': 'date'})
+    yesterday = role('Deadline yesterday', deadline=datetime(2026, 12, 6, tzinfo=timezone.utc),
+                     data={'deadline_precision': 'date'})
+    unknown = role('Deadline unknown', status='possibly_closed')
+    db.add_all([expired, closed, today, yesterday, unknown])
+    db.flush()
+    db.add(m.Application(opportunity_id=expired.id, stage='applied'))
+    db.commit()
+
+    feed = client.get('/api/opportunities', params={'page_size': 1})
+    assert feed.status_code == 200 and feed.json()['total'] == 2
+    results = client.get('/api/opportunities').json()['items']
+    assert {item['id'] for item in results} == {today.id, unknown.id}
+    archived = client.get('/api/opportunities', params={'availability': 'expired'}).json()
+    assert {item['id']: item['shortlist']['posting_availability'] for item in archived['items']} == {
+        expired.id: 'expired', yesterday.id: 'expired', closed.id: 'closed',
+    }
+    assert client.get('/api/opportunities', params={'availability': 'all'}).json()['total'] == 5
+    assert client.get('/api/opportunities', params={'availability': 'expired', 'saved': 'true'}).json()['total'] == 1
+    assert client.get('/api/opportunities/' + expired.id).status_code == 200
+    assert client.get('/api/applications').json()['items'][0]['opportunity_id'] == expired.id
 
 def version(db):
     variant=resumes.create_resume(db,{'name':'Test-only SWE','role_focus':'SWE'})

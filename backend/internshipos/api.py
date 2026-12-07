@@ -2,6 +2,7 @@
 import hmac, os, re, secrets
 from datetime import datetime, timezone
 from urllib.parse import urlparse
+from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, JSONResponse
 from pydantic import BaseModel, Field, ConfigDict
@@ -41,8 +42,8 @@ def safe_url(value):
 @router.get('/dashboard')
 def dashboard(db:Session=Depends(get_db)):return service.dashboard(db)
 @router.get('/opportunities')
-def opportunities(q:str='',role:str='',location:str='',kind:str='internship',saved:bool|None=None,min_fit:int|None=None,min_worth:int|None=None,technical:bool=True,work_mode:str='',eligibility:str='',source:str='',risk:str='',fresh_days:int|None=None,application_stage:str='',pay:str='',excluded:bool=False,sort:str='company_priority',page:int=1,page_size:int=40,db:Session=Depends(get_db)):
-    return service.list_opportunities(db,q=q,role=role,location=location,kind=kind,saved=saved,min_fit=min_fit,min_worth=min_worth,technical=technical,work_mode=work_mode,eligibility=eligibility,source=source,risk=risk,fresh_days=fresh_days,application_stage=application_stage,pay=pay,excluded=excluded,sort=sort,page=max(1,page),page_size=max(1,min(page_size,100)))
+def opportunities(q:str='',role:str='',location:str='',kind:str='internship',saved:bool|None=None,min_fit:int|None=None,min_worth:int|None=None,technical:bool=True,work_mode:str='',eligibility:str='',source:str='',risk:str='',fresh_days:int|None=None,application_stage:str='',pay:str='',excluded:bool=False,availability:Literal['current','expired','all']='current',sort:str='company_priority',page:int=1,page_size:int=40,db:Session=Depends(get_db)):
+    return service.list_opportunities(db,q=q,role=role,location=location,kind=kind,saved=saved,min_fit=min_fit,min_worth=min_worth,technical=technical,work_mode=work_mode,eligibility=eligibility,source=source,risk=risk,fresh_days=fresh_days,application_stage=application_stage,pay=pay,excluded=excluded,availability=availability,sort=sort,page=max(1,page),page_size=max(1,min(page_size,100)))
 @router.get('/shortlist/exclusions')
 def shortlist_exclusions(db:Session=Depends(get_db)):return service.get_shortlist_exclusions(db)
 @router.patch('/shortlist/exclusions')

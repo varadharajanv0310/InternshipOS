@@ -1,14 +1,30 @@
 """Shared recommendation policy; unknowns never prove ineligibility or closure."""
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
 import re
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 
 from . import models as m
 from .db import aware, utcnow
 from .domain import canonicalize_url, parse_date
 
 EXCLUSIONS_KEY = "shortlist_exclusions"
+INDIA_TIME = ZoneInfo("Asia/Kolkata")
+
+
+def date_deadline_cutoff(now):
+    # Date-only deadlines are stored at UTC midnight. Compare calendar dates in
+    # this India workspace so a posting remains visible on its deadline day.
+    return datetime.combine(now.astimezone(INDIA_TIME).date(), time.min, tzinfo=timezone.utc)
+
+
+def closed_or_expired_sql(op, now):
+    precision = func.coalesce(op.data["deadline_precision"].as_string(), "unknown")
+    return or_(op.status == "confirmed_closed", and_(op.deadline.is_not(None), or_(
+        and_(precision == "date", op.deadline < date_deadline_cutoff(now)),
+        and_(precision != "date", op.deadline <= now),
+    )))
 
 
 def exclusions(db):
@@ -56,7 +72,10 @@ def freshness(op, appearances, *, now=None):
         detail = max((aware(x.last_detail_checked) for x in valid), default=None)
     reasons = []
     if op.status != "active": reasons.append("Availability needs review; the role is not currently confirmed active.")
-    if op.deadline and aware(op.deadline) < now: reasons.append("The published deadline has passed; confirm whether applications remain open.")
+    deadline = aware(op.deadline)
+    date_only = (op.data or {}).get("deadline_precision") == "date"
+    expired = deadline is not None and (deadline < date_deadline_cutoff(now) if date_only else deadline <= now)
+    if expired: reasons.append("The published deadline has passed; confirm whether applications remain open.")
     if not listing: reasons.append("A current listing observation is missing.")
     elif listing < now - timedelta(hours=48): reasons.append("The listing has not been seen in the last 48 hours; recheck availability.")
     if not op.description: reasons.append("The full job description has not been collected.")
@@ -65,6 +84,7 @@ def freshness(op, appearances, *, now=None):
     if (op.data or {}).get("identity_review"): reasons.append("Historical source identity needs review before recommending this role.")
     return {"listing_seen_at": listing, "detail_checked_at": detail,
             "state": "review" if reasons else "fresh", "reasons": reasons,
+            "posting_availability": "closed" if op.status == "confirmed_closed" else "expired" if expired else None,
             "listing_max_age_hours": 48, "detail_max_age_hours": 168}
 
 
